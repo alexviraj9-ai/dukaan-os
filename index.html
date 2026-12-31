@@ -70,13 +70,16 @@
           <p id="login-error" class="field-error" role="alert"></p>
 
           <button id="btn-login-submit" type="submit" class="btn btn-primary btn-lg">
-            Andar Jao
+            Andar Jao (Data Safe Rahega)
           </button>
 
-          <div class="login-divider">ya seedhe try karein</div>
+          <div class="login-divider">ya naya start chunein</div>
 
           <button id="btn-demo-quick" type="button" class="btn btn-secondary">
-            Demo Dukaan Kholo (1 Click)
+            Demo Dukaan (Sample Data)
+          </button>
+          <button id="btn-empty-shop" type="button" class="btn btn-soft">
+            Meri Khali Dukaan Shuru Karo
           </button>
         </form>
       </div>
@@ -149,10 +152,12 @@
     </nav>
   </div>
 
-  <!-- MODALS (Agle steps mein use honge) -->
+  <!-- MODALS -->
   <dialog id="modal-payment" class="app-dialog" aria-labelledby="modal-payment-title"></dialog>
   <dialog id="modal-customer" class="app-dialog" aria-labelledby="modal-customer-title"></dialog>
   <dialog id="modal-bill-done" class="app-dialog" aria-labelledby="modal-bill-done-title"></dialog>
+  <dialog id="modal-confirm" class="app-dialog" aria-labelledby="modal-confirm-title"></dialog>
+  <input id="backup-file-input" type="file" accept=".json,application/json" hidden>
 
   <script src="js/data.js"></script>
   <script src="js/app.js"></script>
