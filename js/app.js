@@ -109,16 +109,138 @@
     navigateTo('home');
   }
 
-  function handleDemoQuickLogin() {
-    state.session = {
-      ...state.session,
-      loggedIn: true,
-      shopName: state.session.shopName || 'Sharma Kirana Store',
-      phone: state.session.phone || '9876543210'
+  function refreshActiveScreen() {
+    if (currentScreen === 'home') renderHome();
+    else if (currentScreen === 'bill') renderBill();
+    else if (currentScreen === 'udhaar') renderUdhaar();
+    else if (currentScreen === 'history') renderHistory();
+    else renderLogin();
+  }
+
+  function openConfirmModal({ title, message, meta, confirmLabel = 'Haan, Karo', cancelLabel = 'Nahi, Rakho', isDanger = false, onConfirm }) {
+    const dialog = document.getElementById('modal-confirm');
+    if (!dialog) {
+      if (confirm(message)) onConfirm();
+      return;
+    }
+
+    dialog.innerHTML = `
+      <div class="dialog-inner">
+        <div class="dialog-head">
+          <h2 id="modal-confirm-title" class="dialog-title">${escapeHTML(title || 'Confirm Karein')}</h2>
+          <button type="button" class="dialog-close" data-close-dialog aria-label="Band karein">&times;</button>
+        </div>
+        <p class="confirm-message">${escapeHTML(message || '')}</p>
+        ${meta ? `<div class="confirm-meta">${meta}</div>` : ''}
+        <div class="quick-actions">
+          <button type="button" class="btn btn-soft" data-close-dialog>${escapeHTML(cancelLabel)}</button>
+          <button type="button" id="modal-confirm-ok" class="btn ${isDanger ? 'btn-danger' : 'btn-primary'}">${escapeHTML(confirmLabel)}</button>
+        </div>
+      </div>
+    `;
+
+    dialog.querySelectorAll('[data-close-dialog]').forEach((btn) => {
+      btn.addEventListener('click', () => dialog.close());
+    });
+
+    dialog.querySelector('#modal-confirm-ok').addEventListener('click', () => {
+      dialog.close();
+      if (typeof onConfirm === 'function') onConfirm();
+    });
+
+    if (!dialog.open) dialog.showModal();
+  }
+
+  function getLoginFormValues() {
+    const shopInput = document.getElementById('login-shop-name');
+    const phoneInput = document.getElementById('login-owner-phone');
+    return {
+      shopName: shopInput ? shopInput.value.trim() : '',
+      phone: phoneInput ? D.cleanPhone(phoneInput.value) : ''
     };
-    D.saveState(state);
-    showToast('Demo dukaan khul gayi!');
-    navigateTo('home');
+  }
+
+  function handleDemoQuickLogin() {
+    const { shopName, phone } = getLoginFormValues();
+    const switchToDemo = () => {
+      state = D.resetState(false);
+      state.session = {
+        ...state.session,
+        loggedIn: true,
+        shopName: state.session.shopName || 'Sharma Kirana Store',
+        phone: state.session.phone || '9876543210'
+      };
+      D.saveState(state);
+      billDraft = { editingBillId: null, customerId: '', mode: 'nakad', items: [] };
+      selectedHistoryCustomerId = 'all';
+      historyFilter = 'all';
+      showToast('Demo dukaan (sample data) khul gayi!');
+      navigateTo('home');
+    };
+
+    // Never overwrite real shop data silently
+    if (state.dataMode === 'real' && D.hasUserData(state)) {
+      openConfirmModal({
+        title: 'Demo Data Load Karein?',
+        message: 'Aapki asli dukaan ka data pehle se save hai. Demo data load karne se woh badal jayega.',
+        meta: `Abhi save hai: <strong>${state.customers.length} grahak</strong>, <strong>${state.bills.length} bills</strong>, <strong>${state.payments.length} jama</strong>. Pehle backup download karna better hoga.`,
+        confirmLabel: 'Haan, Demo Kholo',
+        cancelLabel: 'Ruko, Safe Rakho',
+        isDanger: true,
+        onConfirm: switchToDemo
+      });
+      return;
+    }
+
+    // Already in demo mode: just open without losing edits the user made
+    if (state.dataMode === 'demo' && D.hasUserData(state)) {
+      state.session = {
+        ...state.session,
+        loggedIn: true,
+        shopName: shopName || state.session.shopName || 'Sharma Kirana Store',
+        phone: phone || state.session.phone || '9876543210'
+      };
+      D.saveState(state);
+      showToast('Demo dukaan khul gayi!');
+      navigateTo('home');
+      return;
+    }
+
+    switchToDemo();
+  }
+
+  function handleStartEmptyShop() {
+    const { shopName, phone } = getLoginFormValues();
+    const doStartEmpty = () => {
+      state = D.startEmptyShop(
+        {
+          loggedIn: true,
+          shopName: shopName || 'Meri Kirana Dukaan',
+          phone: phone || ''
+        },
+        true
+      );
+      billDraft = { editingBillId: null, customerId: '', mode: 'nakad', items: [] };
+      selectedHistoryCustomerId = 'all';
+      historyFilter = 'all';
+      showToast('Aapki khali dukaan tayyar hai! Bill #1 se shuru karein.');
+      navigateTo('home');
+    };
+
+    if (D.hasUserData(state)) {
+      openConfirmModal({
+        title: 'Khali Dukaan Shuru Karein?',
+        message: 'Isse abhi ke saare bills, grahak aur jama entries hat jayengi aur bilkul naya khali hisaab shuru hoga.',
+        meta: `Abhi save hai: <strong>${state.customers.length} grahak</strong>, <strong>${state.bills.length} bills</strong>, <strong>${state.payments.length} jama</strong>. (${state.dataMode === 'real' ? 'Meri Dukaan' : 'Demo Data'})`,
+        confirmLabel: 'Haan, Khali Shuru',
+        cancelLabel: 'Nahi, Rakho',
+        isDanger: true,
+        onConfirm: doStartEmpty
+      });
+      return;
+    }
+
+    doStartEmpty();
   }
 
   function handleLogout() {
@@ -126,6 +248,51 @@
     D.saveState(state);
     showToast('Aap logout ho gaye hain.');
     renderScreen('login');
+  }
+
+  function startEditingBill(bill) {
+    if (!bill) return;
+    billDraft = {
+      editingBillId: bill.id,
+      customerId: bill.customerId || '',
+      mode: bill.mode === 'udhaar' ? 'udhaar' : 'nakad',
+      items: (bill.items || []).map((x, idx) => ({
+        id: 'edit_' + Date.now() + '_' + idx,
+        name: x.name,
+        unit: x.unit || '',
+        qty: Number(x.qty) || 1,
+        rate: Number(x.rate) || 0
+      }))
+    };
+    navigateTo('bill');
+    showToast(`Bill #${bill.billNo} edit ke liye khul gaya.`);
+  }
+
+  function confirmDeleteBill(bill, onDeleted) {
+    if (!bill) return;
+    const extra =
+      bill.mode === 'udhaar'
+        ? `Delete karte hi ${escapeHTML(bill.customerName)} ka udhaar aur aaj ki bikri apne aap kam ho jayegi.`
+        : 'Delete karte hi bikri ka total apne aap update ho jayega.';
+
+    openConfirmModal({
+      title: `Bill #${bill.billNo} Delete Karein?`,
+      message: `Kya aap ${bill.customerName} ka ${D.formatINR(bill.total)} wala bill hatana chahte hain?`,
+      meta: `${escapeHTML(D.formatDateLabel(bill.date))} ${bill.time ? '&bull; ' + escapeHTML(bill.time) : ''} &bull; ${bill.items.length} item<br>${extra}`,
+      confirmLabel: 'Haan, Delete Karo',
+      cancelLabel: 'Nahi, Rakho',
+      isDanger: true,
+      onConfirm: () => {
+        D.deleteBill(state, bill.id);
+        D.saveState(state);
+        if (billDraft.editingBillId === bill.id) {
+          billDraft = { editingBillId: null, customerId: '', mode: 'nakad', items: [] };
+        }
+        showToast(`Bill #${bill.billNo} delete ho gaya — hisaab update hua!`);
+        if (typeof onDeleted === 'function') onDeleted();
+        else refreshActiveScreen();
+      }
+    });
   }
 
   function openBillDoneModal(bill, isNew = true) {
@@ -156,6 +323,10 @@
           <button type="button" id="modal-copy-wa" class="btn btn-secondary btn-sm">Message Copy</button>
           <button type="button" class="btn btn-soft btn-sm" data-close-dialog>Band Karein</button>
         </div>
+        <div class="quick-actions" style="padding-top:8px;border-top:1px solid var(--border);">
+          <button type="button" id="modal-edit-bill" class="btn btn-secondary btn-sm">Edit Bill</button>
+          <button type="button" id="modal-delete-bill" class="btn btn-danger-soft btn-sm">Delete Bill</button>
+        </div>
       </div>
     `;
 
@@ -174,6 +345,16 @@
         }
       });
     }
+
+    dialog.querySelector('#modal-edit-bill').addEventListener('click', () => {
+      dialog.close();
+      startEditingBill(bill);
+    });
+
+    dialog.querySelector('#modal-delete-bill').addEventListener('click', () => {
+      dialog.close();
+      confirmDeleteBill(bill);
+    });
 
     if (!dialog.open) dialog.showModal();
   }
@@ -215,12 +396,14 @@
           </button>`
           )
           .join('')
-      : `<div class="empty-state">Aaj abhi koi bill nahi bana hai. Upar <strong>Naya Bill Banao</strong> dabakar shuru karein!</div>`;
+      : `<div class="empty-state">Aaj abhi koi bill nahi bana hai. Upar <strong>Naya Bill</strong> dabakar shuru karein!</div>`;
+
+    const modeLabel = state.dataMode === 'real' ? 'Meri Dukaan' : 'Demo Data';
 
     el.innerHTML = `
       <header class="topbar">
         <div class="topbar-title-wrap">
-          <p class="topbar-kicker">Dukaan OS &bull; Demo</p>
+          <p class="topbar-kicker">Dukaan OS &bull; ${modeLabel}</p>
           <h1 class="topbar-title">${escapeHTML(state.session.shopName)}</h1>
         </div>
         <button id="btn-logout" type="button" class="icon-btn" aria-label="Logout karein">
@@ -296,8 +479,9 @@
     });
   }
 
-  // Draft state for Screen 3 (Naya Bill)
+  // Draft state for Screen 3 (Naya Bill / Edit Bill)
   let billDraft = {
+    editingBillId: null,
     customerId: '',
     mode: 'nakad',
     items: []
@@ -450,17 +634,35 @@
           .join('')
       : `<div class="empty-state">Abhi koi item nahi joda hai. Upar se item chunein ya naam likhkar jodein.</div>`;
 
+    const editingBill = billDraft.editingBillId
+      ? state.bills.find((b) => b.id === billDraft.editingBillId) || null
+      : null;
+    if (billDraft.editingBillId && !editingBill) {
+      billDraft.editingBillId = null;
+    }
+
     const grandTotal = getBillDraftTotal();
 
     el.innerHTML = `
       <header class="topbar">
         <div class="topbar-title-wrap">
-          <p class="topbar-kicker">Bill #${state.nextBillNumber}</p>
-          <h1 class="topbar-title">Naya Bill</h1>
+          <p class="topbar-kicker">${editingBill ? `Edit Bill #${editingBill.billNo}` : `Bill #${state.nextBillNumber}`}</p>
+          <h1 class="topbar-title">${editingBill ? 'Bill Edit Karo' : 'Naya Bill'}</h1>
         </div>
-        <button id="bill-clear-btn" type="button" class="icon-btn" ${billDraft.items.length ? '' : 'disabled style="opacity:0.45;"'}>Saaf</button>
+        <button id="bill-clear-btn" type="button" class="icon-btn" ${billDraft.items.length || editingBill ? '' : 'disabled style="opacity:0.45;"'}>${editingBill ? 'Cancel' : 'Saaf'}</button>
       </header>
       <main class="screen-content">
+        ${
+          editingBill
+            ? `<div class="edit-banner" role="status">
+                <div>
+                  <div class="edit-banner-text">Bill #${editingBill.billNo} edit ho raha hai</div>
+                  <div class="edit-banner-sub">${escapeHTML(D.formatDateLabel(editingBill.date))}${editingBill.time ? ' &bull; ' + escapeHTML(editingBill.time) : ''} &bull; Save karte hi udhaar apne aap sahi hoga.</div>
+                </div>
+                <button type="button" id="bill-delete-editing-btn" class="entry-mini-btn is-delete" style="padding:0 12px;">Delete</button>
+              </div>`
+            : ''
+        }
         <div class="card form-stack">
           <div class="field">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
@@ -526,10 +728,10 @@
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/>
             </svg>
-            WhatsApp par bhejo
+            ${editingBill ? 'Update & WhatsApp par bhejo' : 'WhatsApp par bhejo'}
           </button>
           <button id="btn-save-bill" type="button" class="btn btn-primary btn-lg">
-            Sirf Bill Save Karo
+            ${editingBill ? 'Changes Save Karo' : 'Sirf Bill Save Karo'}
           </button>
         </div>
       </main>
@@ -572,41 +774,60 @@
         ? state.customers.find((c) => c.id === billDraft.customerId)
         : null;
 
-      const total = getBillDraftTotal();
-      const newBill = {
-        id: 'b_' + Date.now(),
-        billNo: state.nextBillNumber,
-        customerId: customer ? customer.id : null,
-        customerName: customer ? customer.name : 'Nakad Grahak',
-        mode: billDraft.mode,
-        date: D.dateISO(0),
-        time: D.nowTimeLabel(),
-        items: billDraft.items.map((x) => ({
-          name: x.name,
-          unit: x.unit || '',
-          qty: Number(x.qty),
-          rate: Number(x.rate)
-        })),
-        total
-      };
+      let savedBill;
+      const wasEditing = Boolean(editingBill);
 
-      state.bills.push(newBill);
-      state.nextBillNumber += 1;
+      if (editingBill) {
+        savedBill = D.updateBill(state, editingBill.id, {
+          customerId: customer ? customer.id : null,
+          customerName: customer ? customer.name : 'Nakad Grahak',
+          mode: billDraft.mode,
+          items: billDraft.items
+        });
+      } else {
+        const total = getBillDraftTotal();
+        savedBill = {
+          id: 'b_' + Date.now(),
+          billNo: state.nextBillNumber,
+          customerId: customer ? customer.id : null,
+          customerName: customer ? customer.name : 'Nakad Grahak',
+          mode: billDraft.mode,
+          date: D.dateISO(0),
+          time: D.nowTimeLabel(),
+          items: billDraft.items.map((x) => ({
+            name: x.name,
+            unit: x.unit || '',
+            qty: Number(x.qty),
+            rate: Number(x.rate)
+          })),
+          total
+        };
+        state.bills.push(savedBill);
+        state.nextBillNumber += 1;
+      }
+
       D.saveState(state);
 
       // Reset draft after saving
-      billDraft = { customerId: '', mode: 'nakad', items: [] };
-      showToast(`Bill #${newBill.billNo} save ho gaya!`);
+      billDraft = { editingBillId: null, customerId: '', mode: 'nakad', items: [] };
+      showToast(wasEditing ? `Bill #${savedBill.billNo} update ho gaya!` : `Bill #${savedBill.billNo} save ho gaya!`);
 
       if (openWhatsAppModal) {
         renderBill();
-        openBillDoneModal(newBill, true);
+        openBillDoneModal(savedBill, !wasEditing);
       } else {
-        navigateTo('home');
+        navigateTo(wasEditing ? 'history' : 'home');
       }
     }
 
     // Bind events
+    const deleteEditingBtn = el.querySelector('#bill-delete-editing-btn');
+    if (deleteEditingBtn && editingBill) {
+      deleteEditingBtn.addEventListener('click', () => {
+        confirmDeleteBill(editingBill, () => navigateTo('history'));
+      });
+    }
+
     el.querySelector('#bill-customer-select').addEventListener('change', (e) => {
       billDraft.customerId = e.target.value;
     });
@@ -630,9 +851,15 @@
     });
 
     el.querySelector('#bill-clear-btn').addEventListener('click', () => {
-      billDraft.items = [];
-      renderBill();
-      showToast('Bill saaf kar diya.');
+      const wasEdit = Boolean(editingBill);
+      billDraft = { editingBillId: null, customerId: '', mode: 'nakad', items: [] };
+      if (wasEdit) {
+        showToast('Edit cancel kar diya.');
+        navigateTo('history');
+      } else {
+        renderBill();
+        showToast('Bill saaf kar diya.');
+      }
     });
 
     el.querySelectorAll('[data-quick-item]').forEach((chip) => {
@@ -744,42 +971,65 @@
   let selectedHistoryCustomerId = 'all';
   let historyFilter = 'all'; // 'all' | 'bill' | 'payment'
 
-  function openPaymentModal(customer) {
+  function confirmDeletePayment(payment) {
+    if (!payment) return;
+    openConfirmModal({
+      title: 'Jama Entry Delete Karein?',
+      message: `Kya aap ${payment.customerName} ki ${D.formatINR(payment.amount)} wali jama entry delete karna chahte hain?`,
+      meta: `${escapeHTML(D.formatDateLabel(payment.date))}${payment.time ? ' &bull; ' + escapeHTML(payment.time) : ''}${payment.note ? ' &bull; ' + escapeHTML(payment.note) : ''}<br>Delete karne par unka udhaar apne aap ${D.formatINR(payment.amount)} badh jayega.`,
+      confirmLabel: 'Haan, Delete Karo',
+      cancelLabel: 'Nahi, Rakho',
+      isDanger: true,
+      onConfirm: () => {
+        D.deletePayment(state, payment.id);
+        D.saveState(state);
+        showToast('Jama entry delete ho gayi — udhaar update hua!');
+        refreshActiveScreen();
+      }
+    });
+  }
+
+  function openPaymentModal(customer, existingPayment = null) {
     const dialog = document.getElementById('modal-payment');
     if (!dialog || !customer) return;
-    const summary = D.getCustomerSummary(state, customer.id);
+    const isEdit = Boolean(existingPayment);
+    const maxAllowed = isEdit
+      ? D.getCustomerMaxPaymentForEdit(state, customer.id, existingPayment.id)
+      : D.getCustomerSummary(state, customer.id).balance;
+    const currentBalance = D.getCustomerSummary(state, customer.id).balance;
 
     dialog.innerHTML = `
       <div class="dialog-inner">
         <div class="dialog-head">
-          <h2 id="modal-payment-title" class="dialog-title">Paisa Mila Entry</h2>
+          <h2 id="modal-payment-title" class="dialog-title">${isEdit ? 'Jama Entry Edit Karein' : 'Paisa Mila Entry'}</h2>
           <button type="button" class="dialog-close" data-close-dialog aria-label="Band karein">&times;</button>
         </div>
         <div class="card" style="padding:12px 14px;background:var(--udhaar-soft);border-color:var(--udhaar-border);display:flex;align-items:center;justify-content:space-between;">
           <div>
             <div style="font-size:15px;font-weight:800;color:var(--text);">${escapeHTML(customer.name)}</div>
-            <div style="font-size:12.5px;color:var(--text-muted);">Abhi baaki rakam</div>
+            <div style="font-size:12.5px;color:var(--text-muted);">${isEdit ? 'Max jama rakam' : 'Abhi baaki rakam'}</div>
           </div>
-          <strong class="num" style="font-size:22px;color:var(--udhaar);">${D.formatINR(summary.balance)}</strong>
+          <strong class="num" style="font-size:22px;color:var(--udhaar);">${D.formatINR(isEdit ? maxAllowed : currentBalance)}</strong>
         </div>
         <form id="payment-entry-form" class="form-stack" novalidate>
           <div class="field">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
               <label class="field-label" for="pay-amount-input">Kitna paisa mila (&#8377;)</label>
               ${
-                summary.balance > 0
-                  ? `<button type="button" id="btn-fill-full-due" class="text-link">Poora (${D.formatINR(summary.balance)})</button>`
+                maxAllowed > 0
+                  ? `<button type="button" id="btn-fill-full-due" class="text-link">Poora (${D.formatINR(maxAllowed)})</button>`
                   : ''
               }
             </div>
-            <input id="pay-amount-input" type="number" inputmode="decimal" min="1" step="1" class="field-input num" placeholder="Jaise: 200" required>
+            <input id="pay-amount-input" type="number" inputmode="decimal" min="1" step="1" class="field-input num" placeholder="Jaise: 200" value="${isEdit ? escapeHTML(existingPayment.amount) : ''}" required>
           </div>
           <div class="field">
             <label class="field-label" for="pay-note-input">Tarika / Note (optional)</label>
-            <input id="pay-note-input" type="text" class="field-input" placeholder="Jaise: Nakad jama ya UPI" maxlength="50">
+            <input id="pay-note-input" type="text" class="field-input" placeholder="Jaise: Nakad jama ya UPI" maxlength="50" value="${isEdit ? escapeHTML(existingPayment.note || '') : ''}">
           </div>
           <p id="pay-error" class="field-error" role="alert"></p>
-          <button type="submit" class="btn btn-primary btn-lg">Jama Entry Save Karein</button>
+          <button type="submit" class="btn btn-primary btn-lg">${isEdit ? 'Changes Save Karein' : 'Jama Entry Save Karein'}</button>
+          ${isEdit ? `<button type="button" id="btn-delete-payment-modal" class="btn btn-danger-soft">Yeh Jama Entry Delete Karein</button>` : ''}
         </form>
       </div>
     `;
@@ -792,7 +1042,15 @@
     const fillFullBtn = dialog.querySelector('#btn-fill-full-due');
     if (fillFullBtn) {
       fillFullBtn.addEventListener('click', () => {
-        amountInput.value = summary.balance;
+        amountInput.value = maxAllowed;
+      });
+    }
+
+    const delBtn = dialog.querySelector('#btn-delete-payment-modal');
+    if (delBtn && isEdit) {
+      delBtn.addEventListener('click', () => {
+        dialog.close();
+        confirmDeletePayment(existingPayment);
       });
     }
 
@@ -807,30 +1065,37 @@
         amountInput.focus();
         return;
       }
-      if (amount > summary.balance) {
-        errEl.textContent = `Rakam baaki (${D.formatINR(summary.balance)}) se zyada nahi ho sakti.`;
+      if (amount > maxAllowed) {
+        errEl.textContent = `Rakam udhaar (${D.formatINR(maxAllowed)}) se zyada nahi ho sakti.`;
         amountInput.focus();
         return;
       }
 
-      const entry = {
-        id: 'p_' + Date.now(),
-        customerId: customer.id,
-        customerName: customer.name,
-        amount: Number(amount.toFixed(2)),
-        date: D.dateISO(0),
-        time: D.nowTimeLabel(),
-        note: noteInput.value.trim() || 'Nakad jama'
-      };
-      state.payments.push(entry);
-      D.saveState(state);
-      dialog.close();
-      showToast(`${customer.name} se ${D.formatINR(entry.amount)} jama hua!`);
-      if (currentScreen === 'history') {
-        renderHistory();
+      if (isEdit) {
+        D.updatePayment(state, existingPayment.id, {
+          amount,
+          note: noteInput.value.trim() || 'Nakad jama'
+        });
+        D.saveState(state);
+        dialog.close();
+        showToast(`${customer.name} ki jama entry update ho gayi!`);
       } else {
-        renderUdhaar();
+        const entry = {
+          id: 'p_' + Date.now(),
+          customerId: customer.id,
+          customerName: customer.name,
+          amount: Number(amount.toFixed(2)),
+          date: D.dateISO(0),
+          time: D.nowTimeLabel(),
+          note: noteInput.value.trim() || 'Nakad jama'
+        };
+        state.payments.push(entry);
+        D.saveState(state);
+        dialog.close();
+        showToast(`${customer.name} se ${D.formatINR(entry.amount)} jama hua!`);
       }
+
+      refreshActiveScreen();
     });
 
     if (!dialog.open) dialog.showModal();
@@ -1046,24 +1311,32 @@
             }
             const p = entry.data;
             return `
-            <div class="row-card" style="background:var(--paid-soft);border-color:var(--paid-border);">
-              <div class="row-main">
-                <p class="row-title">${escapeHTML(p.customerName)}</p>
-                <p class="row-meta">
-                  <span>${escapeHTML(D.formatDateLabel(p.date))}</span>
-                  ${p.time ? `<span>&bull; ${escapeHTML(p.time)}</span>` : ''}
-                  <span class="badge badge-nakad">Jama</span>
-                </p>
-                ${p.note ? `<p class="row-meta" style="margin-top:2px;">${escapeHTML(p.note)}</p>` : ''}
+            <div class="jama-card" data-payment-card="${escapeHTML(p.id)}">
+              <div class="jama-card-top">
+                <div class="row-main">
+                  <p class="row-title">${escapeHTML(p.customerName)}</p>
+                  <p class="row-meta">
+                    <span>${escapeHTML(D.formatDateLabel(p.date))}</span>
+                    ${p.time ? `<span>&bull; ${escapeHTML(p.time)}</span>` : ''}
+                    <span class="badge badge-nakad">Jama</span>
+                  </p>
+                  ${p.note ? `<p class="row-meta" style="margin-top:2px;">${escapeHTML(p.note)}</p>` : ''}
+                </div>
+                <div class="row-right">
+                  <div class="amount-lg num amount-paid">+${D.formatINR(p.amount)}</div>
+                  <div class="row-meta" style="justify-content:flex-end;color:var(--paid);">Paisa mila</div>
+                </div>
               </div>
-              <div class="row-right">
-                <div class="amount-lg num amount-paid">+${D.formatINR(p.amount)}</div>
-                <div class="row-meta" style="justify-content:flex-end;color:var(--paid);">Paisa mila</div>
+              <div class="entry-actions">
+                <button type="button" class="entry-mini-btn" data-edit-payment="${escapeHTML(p.id)}">Edit Jama</button>
+                <button type="button" class="entry-mini-btn is-delete" data-delete-payment="${escapeHTML(p.id)}">Delete</button>
               </div>
             </div>`;
           })
           .join('')
       : `<div class="empty-state">Is filter mein abhi koi entry nahi hai.</div>`;
+
+    const isRealMode = state.dataMode === 'real';
 
     el.innerHTML = `
       <header class="topbar">
@@ -1071,7 +1344,7 @@
           <p class="topbar-kicker">${selectedCust ? 'Chune hue grahak' : 'Sabhi records'}</p>
           <h1 class="topbar-title">Grahak History</h1>
         </div>
-        <button id="btn-reset-demo" type="button" class="icon-btn">Reset Demo</button>
+        <button id="btn-jump-data" type="button" class="icon-btn">Data</button>
       </header>
       <main class="screen-content">
         <div class="card form-stack">
@@ -1118,9 +1391,36 @@
           <div class="list-stack">${timelineHTML}</div>
         </section>
 
-        <p class="helper-note">Kisi bhi bill par tap karke uska WhatsApp message dubara bhej sakte hain.</p>
+        <p class="helper-note">Bill par tap karke WhatsApp share, Edit ya Delete kar sakte hain.</p>
+
+        <section id="data-backup-section" class="data-section-card" aria-label="Data aur Backup">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+            <h2 class="card-title" style="margin:0;">Data aur Backup</h2>
+            <span class="mode-pill ${isRealMode ? 'is-real' : ''}">${isRealMode ? 'Meri Dukaan' : 'Demo Data'}</span>
+          </div>
+
+          <p class="field-hint">Apna saara hisaab safe rakhne ke liye backup file download karein ya purana backup wapas restore karein.</p>
+
+          <p class="data-sub-label">Backup</p>
+          <div class="quick-actions">
+            <button id="btn-backup-download" type="button" class="btn btn-primary btn-sm" style="width:100%;">Backup Download</button>
+            <button id="btn-backup-restore" type="button" class="btn btn-secondary btn-sm" style="width:100%;">Backup Restore</button>
+          </div>
+          <p id="backup-status-msg" class="field-error" role="alert" style="min-height:0;"></p>
+
+          <p class="data-sub-label" style="margin-top:4px;">Dukaan Data Badlo</p>
+          <div class="quick-actions">
+            <button id="btn-switch-demo" type="button" class="btn btn-soft btn-sm" style="width:100%;">Demo Data</button>
+            <button id="btn-switch-empty" type="button" class="btn btn-danger-soft btn-sm" style="width:100%;">Meri Khali Dukaan</button>
+          </div>
+        </section>
       </main>
     `;
+
+    el.querySelector('#btn-jump-data').addEventListener('click', () => {
+      const sec = el.querySelector('#data-backup-section');
+      if (sec) sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
 
     el.querySelector('#history-customer-select').addEventListener('change', (e) => {
       selectedHistoryCustomerId = e.target.value;
@@ -1148,16 +1448,140 @@
       });
     });
 
-    el.querySelector('#btn-reset-demo').addEventListener('click', () => {
-      if (confirm('Kya aap saara data hata kar shuruwala nakli sample data wapas laana chahte hain?')) {
-        state = D.resetState(true);
-        billDraft = { customerId: '', mode: 'nakad', items: [] };
-        selectedHistoryCustomerId = 'all';
-        historyFilter = 'all';
-        showToast('Demo sample data wapas set ho gaya!');
-        renderHistory();
-      }
+    el.querySelectorAll('[data-edit-payment]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const payment = state.payments.find((p) => p.id === btn.dataset.editPayment);
+        if (!payment) return;
+        const cust = state.customers.find((c) => c.id === payment.customerId) || {
+          id: payment.customerId,
+          name: payment.customerName,
+          phone: ''
+        };
+        openPaymentModal(cust, payment);
+      });
     });
+
+    el.querySelectorAll('[data-delete-payment]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const payment = state.payments.find((p) => p.id === btn.dataset.deletePayment);
+        if (payment) confirmDeletePayment(payment);
+      });
+    });
+
+    el.querySelector('#btn-backup-download').addEventListener('click', handleBackupDownload);
+
+    el.querySelector('#btn-backup-restore').addEventListener('click', () => {
+      const fileInput = document.getElementById('backup-file-input');
+      if (!fileInput) return;
+      fileInput.value = '';
+      fileInput.click();
+    });
+
+    el.querySelector('#btn-switch-demo').addEventListener('click', () => {
+      openConfirmModal({
+        title: 'Demo Data Load Karein?',
+        message: 'Isse abhi ka data hat kar shuruwala nakli sample data aa jayega.',
+        meta: `Abhi save hai: <strong>${state.customers.length} grahak</strong>, <strong>${state.bills.length} bills</strong>, <strong>${state.payments.length} jama</strong>. Zaroorat ho to pehle Backup Download kar lein.`,
+        confirmLabel: 'Haan, Demo Data Lao',
+        cancelLabel: 'Nahi, Rakho',
+        isDanger: true,
+        onConfirm: () => {
+          state = D.resetState(true);
+          billDraft = { editingBillId: null, customerId: '', mode: 'nakad', items: [] };
+          selectedHistoryCustomerId = 'all';
+          historyFilter = 'all';
+          showToast('Demo sample data load ho gaya!');
+          renderHistory();
+        }
+      });
+    });
+
+    el.querySelector('#btn-switch-empty').addEventListener('click', () => {
+      openConfirmModal({
+        title: 'Meri Khali Dukaan Shuru Karein?',
+        message: 'Isse saare bills, grahak aur jama entries saaf ho jayengi aur Bill #1 se bilkul naya hisaab shuru hoga.',
+        meta: `Abhi save hai: <strong>${state.customers.length} grahak</strong>, <strong>${state.bills.length} bills</strong>, <strong>${state.payments.length} jama</strong>. Zaroorat ho to pehle Backup Download kar lein.`,
+        confirmLabel: 'Haan, Khali Shuru',
+        cancelLabel: 'Nahi, Rakho',
+        isDanger: true,
+        onConfirm: () => {
+          state = D.startEmptyShop({ loggedIn: true }, true);
+          billDraft = { editingBillId: null, customerId: '', mode: 'nakad', items: [] };
+          selectedHistoryCustomerId = 'all';
+          historyFilter = 'all';
+          showToast('Meri khali dukaan tayyar hai!');
+          renderHistory();
+        }
+      });
+    });
+  }
+
+  function handleBackupDownload() {
+    try {
+      const payload = D.createBackupPayload(state);
+      const json = JSON.stringify(payload, null, 2);
+      const blob = new Blob([json], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `dukaan-os-backup-${D.dateISO(0)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      showToast('Backup file download ho gayi!');
+    } catch (err) {
+      console.error('Backup download error:', err);
+      showToast('Backup download nahi ho saka.');
+    }
+  }
+
+  function handleBackupFileChange(e) {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+
+    const statusEl = document.getElementById('backup-status-msg');
+    if (statusEl) statusEl.textContent = '';
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = D.parseBackupJSON(String(reader.result || ''));
+      if (!result.ok) {
+        if (statusEl) statusEl.textContent = result.error;
+        showToast(result.error);
+        return;
+      }
+
+      const incoming = result.state;
+      const exportDate = result.exportedAt
+        ? new Date(result.exportedAt).toLocaleString('en-IN')
+        : 'Pata nahi';
+
+      openConfirmModal({
+        title: 'Backup Restore Karein?',
+        message: 'Backup file sahi hai! Restore karne par abhi ka data is backup se badal jayega.',
+        meta: `Backup mein hai: <strong>${incoming.customers.length} grahak</strong>, <strong>${incoming.bills.length} bills</strong>, <strong>${incoming.payments.length} jama</strong><br>Mode: <strong>${incoming.dataMode === 'real' ? 'Meri Dukaan' : 'Demo Data'}</strong> &bull; Date: ${escapeHTML(exportDate)}`,
+        confirmLabel: 'Haan, Restore Karo',
+        cancelLabel: 'Cancel',
+        isDanger: false,
+        onConfirm: () => {
+          incoming.session.loggedIn = true;
+          state = incoming;
+          D.saveState(state);
+          billDraft = { editingBillId: null, customerId: '', mode: 'nakad', items: [] };
+          selectedHistoryCustomerId = 'all';
+          historyFilter = 'all';
+          showToast('Backup safaltapoorvak restore ho gaya!');
+          renderHistory();
+        }
+      });
+    };
+    reader.onerror = () => {
+      const msg = 'File padhne mein dikkat aayi.';
+      if (statusEl) statusEl.textContent = msg;
+      showToast(msg);
+    };
+    reader.readAsText(file);
   }
 
   function bindGlobalEvents() {
@@ -1167,8 +1591,20 @@
     const demoBtn = document.getElementById('btn-demo-quick');
     if (demoBtn) demoBtn.addEventListener('click', handleDemoQuickLogin);
 
+    const emptyBtn = document.getElementById('btn-empty-shop');
+    if (emptyBtn) emptyBtn.addEventListener('click', handleStartEmptyShop);
+
+    const fileInput = document.getElementById('backup-file-input');
+    if (fileInput) fileInput.addEventListener('change', handleBackupFileChange);
+
     document.querySelectorAll('#bottom-nav .nav-item').forEach((btn) => {
       btn.addEventListener('click', () => navigateTo(btn.dataset.nav));
+    });
+
+    document.querySelectorAll('dialog.app-dialog').forEach((dialog) => {
+      dialog.addEventListener('click', (e) => {
+        if (e.target === dialog) dialog.close();
+      });
     });
   }
 
