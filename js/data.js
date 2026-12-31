@@ -17,6 +17,42 @@
     return d.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', hour12: true });
   }
 
+  const DEFAULT_ITEMS = [
+    { id: 'i1', name: 'Aata (Chakki)', unit: '5 kg', rate: 210 },
+    { id: 'i2', name: 'Basmati Chawal', unit: '1 kg', rate: 95 },
+    { id: 'i3', name: 'Cheeni', unit: '1 kg', rate: 46 },
+    { id: 'i4', name: 'Sarso Tel', unit: '1 L', rate: 165 },
+    { id: 'i5', name: 'Toor Dal', unit: '1 kg', rate: 148 },
+    { id: 'i6', name: 'Chai Patti', unit: '250 g', rate: 120 },
+    { id: 'i7', name: 'Namak', unit: '1 kg', rate: 28 },
+    { id: 'i8', name: 'Nahane ka Sabun', unit: '1 pc', rate: 35 },
+    { id: 'i9', name: 'Biscuit Packet', unit: '1 pkt', rate: 10 },
+    { id: 'i10', name: 'Doodh', unit: '1 L', rate: 66 },
+    { id: 'i11', name: 'Besan', unit: '500 g', rate: 58 },
+    { id: 'i12', name: 'Noodles', unit: '1 pkt', rate: 14 }
+  ];
+
+  function cloneDefaultItems() {
+    return DEFAULT_ITEMS.map((item) => ({ ...item }));
+  }
+
+  function createEmptyState(sessionOverrides = {}) {
+    return {
+      dataMode: 'real',
+      session: {
+        loggedIn: false,
+        shopName: sessionOverrides.shopName || 'Meri Kirana Dukaan',
+        ownerName: sessionOverrides.ownerName || '',
+        phone: sessionOverrides.phone || ''
+      },
+      nextBillNumber: 1,
+      items: cloneDefaultItems(),
+      customers: [],
+      bills: [],
+      payments: []
+    };
+  }
+
   function createSampleState() {
     const today = dateISO(0);
     const yesterday = dateISO(1);
@@ -25,6 +61,7 @@
     const sixDaysAgo = dateISO(6);
 
     return {
+      dataMode: 'demo',
       session: {
         loggedIn: false,
         shopName: 'Sharma Kirana Store',
@@ -32,20 +69,7 @@
         phone: '9876543210'
       },
       nextBillNumber: 108,
-      items: [
-        { id: 'i1', name: 'Aata (Chakki)', unit: '5 kg', rate: 210 },
-        { id: 'i2', name: 'Basmati Chawal', unit: '1 kg', rate: 95 },
-        { id: 'i3', name: 'Cheeni', unit: '1 kg', rate: 46 },
-        { id: 'i4', name: 'Sarso Tel', unit: '1 L', rate: 165 },
-        { id: 'i5', name: 'Toor Dal', unit: '1 kg', rate: 148 },
-        { id: 'i6', name: 'Chai Patti', unit: '250 g', rate: 120 },
-        { id: 'i7', name: 'Namak', unit: '1 kg', rate: 28 },
-        { id: 'i8', name: 'Nahane ka Sabun', unit: '1 pc', rate: 35 },
-        { id: 'i9', name: 'Biscuit Packet', unit: '1 pkt', rate: 10 },
-        { id: 'i10', name: 'Doodh', unit: '1 L', rate: 66 },
-        { id: 'i11', name: 'Besan', unit: '500 g', rate: 58 },
-        { id: 'i12', name: 'Noodles', unit: '1 pkt', rate: 14 }
-      ],
+      items: cloneDefaultItems(),
       customers: [
         { id: 'c1', name: 'Ramesh Gupta', phone: '9811122233', createdAt: sixDaysAgo },
         { id: 'c2', name: 'Sunita Devi', phone: '9822233344', createdAt: sixDaysAgo },
@@ -183,6 +207,96 @@
     };
   }
 
+  // Ensures old saved localStorage data (v1) never breaks after updates
+  function normalizeState(raw) {
+    if (!raw || typeof raw !== 'object' || !Array.isArray(raw.bills) || !Array.isArray(raw.customers)) {
+      return null;
+    }
+
+    const session = raw.session && typeof raw.session === 'object' ? raw.session : {};
+    const bills = raw.bills
+      .filter((b) => b && typeof b === 'object')
+      .map((b, idx) => {
+        const safeItems = Array.isArray(b.items)
+          ? b.items
+              .filter((it) => it && typeof it === 'object')
+              .map((it) => ({
+                name: String(it.name || 'Item'),
+                unit: String(it.unit || ''),
+                qty: Number(it.qty) || 0,
+                rate: Number(it.rate) || 0
+              }))
+          : [];
+        const calcTotal = Number(
+          safeItems.reduce((sum, it) => sum + it.qty * it.rate, 0).toFixed(2)
+        );
+        const total = Number.isFinite(Number(b.total)) ? Number(Number(b.total).toFixed(2)) : calcTotal;
+        return {
+          ...b,
+          id: String(b.id || `b_legacy_${idx}_${Date.now()}`),
+          billNo: Number(b.billNo) || idx + 1,
+          customerId: b.customerId || null,
+          customerName: String(b.customerName || 'Nakad Grahak'),
+          mode: b.mode === 'udhaar' ? 'udhaar' : 'nakad',
+          date: typeof b.date === 'string' && b.date ? b.date : dateISO(0),
+          time: typeof b.time === 'string' ? b.time : '',
+          items: safeItems,
+          total
+        };
+      });
+
+    const customers = raw.customers
+      .filter((c) => c && typeof c === 'object' && c.id)
+      .map((c) => ({
+        ...c,
+        id: String(c.id),
+        name: String(c.name || 'Grahak'),
+        phone: cleanPhone(c.phone || ''),
+        createdAt: typeof c.createdAt === 'string' && c.createdAt ? c.createdAt : dateISO(0)
+      }));
+
+    const payments = Array.isArray(raw.payments)
+      ? raw.payments
+          .filter((p) => p && typeof p === 'object' && p.customerId)
+          .map((p, idx) => ({
+            ...p,
+            id: String(p.id || `p_legacy_${idx}_${Date.now()}`),
+            customerId: String(p.customerId),
+            customerName: String(p.customerName || 'Grahak'),
+            amount: Number((Number(p.amount) || 0).toFixed(2)),
+            date: typeof p.date === 'string' && p.date ? p.date : dateISO(0),
+            time: typeof p.time === 'string' ? p.time : '',
+            note: String(p.note || '')
+          }))
+      : [];
+
+    const maxBillNo = bills.reduce((max, b) => Math.max(max, Number(b.billNo) || 0), 0);
+    const rawNext = Number(raw.nextBillNumber) || 1;
+    const nextBillNumber = Math.max(rawNext, maxBillNo + 1);
+
+    const items = Array.isArray(raw.items) && raw.items.length > 0 ? raw.items : cloneDefaultItems();
+
+    return {
+      dataMode: raw.dataMode === 'real' ? 'real' : 'demo',
+      session: {
+        loggedIn: Boolean(session.loggedIn),
+        shopName: String(session.shopName || 'Sharma Kirana Store'),
+        ownerName: String(session.ownerName || ''),
+        phone: cleanPhone(session.phone || '')
+      },
+      nextBillNumber,
+      items,
+      customers,
+      bills,
+      payments
+    };
+  }
+
+  function hasUserData(state) {
+    if (!state) return false;
+    return state.bills.length > 0 || state.customers.length > 0 || state.payments.length > 0;
+  }
+
   function loadState() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
@@ -192,12 +306,13 @@
         return fresh;
       }
       const parsed = JSON.parse(raw);
-      if (!parsed || !Array.isArray(parsed.bills) || !Array.isArray(parsed.customers)) {
+      const normalized = normalizeState(parsed);
+      if (!normalized) {
         const fresh = createSampleState();
         saveState(fresh);
         return fresh;
       }
-      return parsed;
+      return normalized;
     } catch (err) {
       console.error('Data load error:', err);
       return createSampleState();
@@ -220,6 +335,19 @@
     }
     saveState(fresh);
     return fresh;
+  }
+
+  function startEmptyShop(sessionOverrides = {}, keepLogin = true) {
+    const current = loadState();
+    const baseSession = keepLogin && current.session ? current.session : {};
+    const empty = createEmptyState({
+      shopName: sessionOverrides.shopName || baseSession.shopName || 'Meri Kirana Dukaan',
+      ownerName: sessionOverrides.ownerName !== undefined ? sessionOverrides.ownerName : baseSession.ownerName || '',
+      phone: sessionOverrides.phone !== undefined ? sessionOverrides.phone : baseSession.phone || ''
+    });
+    empty.session.loggedIn = Boolean(keepLogin && (sessionOverrides.loggedIn || baseSession.loggedIn));
+    saveState(empty);
+    return empty;
   }
 
   function formatINR(amount) {
@@ -343,21 +471,139 @@
       : `https://wa.me/?text=${encoded}`;
   }
 
+  function updateBill(state, billId, updates) {
+    const idx = state.bills.findIndex((b) => b.id === billId);
+    if (idx === -1) return null;
+    const old = state.bills[idx];
+    const items = Array.isArray(updates.items) ? updates.items : old.items;
+    const total = Number(
+      items.reduce((sum, x) => sum + (Number(x.qty) || 0) * (Number(x.rate) || 0), 0).toFixed(2)
+    );
+    const updated = {
+      ...old,
+      customerId: updates.customerId !== undefined ? updates.customerId : old.customerId,
+      customerName: updates.customerName !== undefined ? updates.customerName : old.customerName,
+      mode: updates.mode === 'udhaar' ? 'udhaar' : 'nakad',
+      items: items.map((x) => ({
+        name: String(x.name || '').trim(),
+        unit: String(x.unit || ''),
+        qty: Number(x.qty),
+        rate: Number(x.rate)
+      })),
+      total,
+      editedAt: new Date().toISOString()
+    };
+    state.bills[idx] = updated;
+    return updated;
+  }
+
+  function deleteBill(state, billId) {
+    const idx = state.bills.findIndex((b) => b.id === billId);
+    if (idx === -1) return null;
+    const [removed] = state.bills.splice(idx, 1);
+    return removed;
+  }
+
+  function getCustomerMaxPaymentForEdit(state, customerId, editingPaymentId = null) {
+    const totalUdhaarBills = state.bills
+      .filter((b) => b.customerId === customerId && b.mode === 'udhaar')
+      .reduce((sum, b) => sum + (Number(b.total) || 0), 0);
+    const otherPayments = state.payments
+      .filter((p) => p.customerId === customerId && p.id !== editingPaymentId)
+      .reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
+    return Math.max(0, Number((totalUdhaarBills - otherPayments).toFixed(2)));
+  }
+
+  function updatePayment(state, paymentId, updates) {
+    const idx = state.payments.findIndex((p) => p.id === paymentId);
+    if (idx === -1) return null;
+    const old = state.payments[idx];
+    const updated = {
+      ...old,
+      amount: Number((Number(updates.amount) || 0).toFixed(2)),
+      note: updates.note !== undefined ? String(updates.note).trim() || 'Nakad jama' : old.note,
+      editedAt: new Date().toISOString()
+    };
+    state.payments[idx] = updated;
+    return updated;
+  }
+
+  function deletePayment(state, paymentId) {
+    const idx = state.payments.findIndex((p) => p.id === paymentId);
+    if (idx === -1) return null;
+    const [removed] = state.payments.splice(idx, 1);
+    return removed;
+  }
+
+  function createBackupPayload(state) {
+    return {
+      app: 'Dukaan OS',
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      data: state
+    };
+  }
+
+  function parseBackupJSON(rawText) {
+    if (typeof rawText !== 'string' || !rawText.trim()) {
+      return { ok: false, error: 'Backup file khali hai.' };
+    }
+    let parsed;
+    try {
+      parsed = JSON.parse(rawText);
+    } catch (err) {
+      return { ok: false, error: 'Yeh sahi JSON backup file nahi hai.' };
+    }
+    if (!parsed || typeof parsed !== 'object') {
+      return { ok: false, error: 'Backup file ka format galat hai.' };
+    }
+
+    // Support both wrapped { app: "Dukaan OS", data: {...} } and raw state object
+    const candidate = parsed.data && typeof parsed.data === 'object' ? parsed.data : parsed;
+    if (!Array.isArray(candidate.bills) || !Array.isArray(candidate.customers)) {
+      return { ok: false, error: 'Is file mein Dukaan OS ke bills ya grahak data nahi mile.' };
+    }
+    if (candidate.payments !== undefined && !Array.isArray(candidate.payments)) {
+      return { ok: false, error: 'Backup file mein jama entries ka format sahi nahi hai.' };
+    }
+
+    const normalized = normalizeState(candidate);
+    if (!normalized) {
+      return { ok: false, error: 'Backup data read nahi ho saka.' };
+    }
+
+    return {
+      ok: true,
+      exportedAt: typeof parsed.exportedAt === 'string' ? parsed.exportedAt : null,
+      state: normalized
+    };
+  }
+
   window.DukaanData = {
     dateISO,
     nowTimeLabel,
     loadState,
     saveState,
     resetState,
+    startEmptyShop,
+    hasUserData,
+    normalizeState,
     formatINR,
     formatDateLabel,
     cleanPhone,
     getCustomerSummary,
+    getCustomerMaxPaymentForEdit,
     getTotalUdhaar,
     getTodaySales,
     getTodayBillCount,
     getTodayCashSales,
     getTodayJama,
+    updateBill,
+    deleteBill,
+    updatePayment,
+    deletePayment,
+    createBackupPayload,
+    parseBackupJSON,
     buildWhatsAppText,
     buildWhatsAppUrl
   };
