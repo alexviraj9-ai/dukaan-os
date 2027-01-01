@@ -1293,3 +1293,47 @@ dialog.app-dialog::backdrop {
   color: var(--text-secondary);
   line-height: 1.45;
 }
+
+/* Advance balance & warning styles */
+.amount-advance {
+  color: var(--primary-dark);
+}
+
+.badge-advance {
+  background: var(--primary-soft);
+  color: var(--primary-dark);
+}
+
+.stat-tile.is-advance {
+  background: var(--primary-soft);
+  border: 1px solid #BFDBFE;
+}
+
+.stat-tile.is-advance .stat-tile-val {
+  color: var(--primary-dark);
+}
+
+.advance-summary-bar {
+  background: var(--primary-soft);
+  border: 1px solid #BFDBFE;
+  border-radius: 14px;
+  padding: 10px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--primary-dark);
+}
+
+.advance-warning-box {
+  background: #FFFBEB;
+  border: 1.5px solid #F59E0B;
+  border-radius: 14px;
+  padding: 11px 13px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.45;
+  color: #92400E;
+}
