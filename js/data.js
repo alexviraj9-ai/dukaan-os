@@ -383,20 +383,65 @@
       .filter((b) => b.mode === 'nakad')
       .reduce((sum, b) => sum + (Number(b.total) || 0), 0);
 
-    const balance = Math.max(0, Number((totalUdhaarBills - totalPaidOnUdhaar).toFixed(2)));
+    const netBalance = Number((totalUdhaarBills - totalPaidOnUdhaar).toFixed(2));
+    const balance = Math.max(0, netBalance);
+    const advance = Math.max(0, Number((-netBalance).toFixed(2)));
     return {
       totalBought,
       totalUdhaarBills,
       totalPaid: totalPaidOnUdhaar,
       totalNakad,
+      netBalance,
       balance,
+      advance,
       billCount: bills.length,
       paymentCount: payments.length
     };
   }
 
   function getTotalUdhaar(state) {
-    return state.customers.reduce((sum, c) => sum + getCustomerSummary(state, c.id).balance, 0);
+    return Number(
+      state.customers.reduce((sum, c) => sum + getCustomerSummary(state, c.id).balance, 0).toFixed(2)
+    );
+  }
+
+  function getTotalAdvance(state) {
+    return Number(
+      state.customers.reduce((sum, c) => sum + getCustomerSummary(state, c.id).advance, 0).toFixed(2)
+    );
+  }
+
+  // Checks if deleting (nextBillOrNull === null) or editing a bill will cause/increase Advance on the original customer
+  function previewBillChangeAdvance(state, billId, nextBillOrNull = null) {
+    const oldBill = state.bills.find((b) => b.id === billId);
+    if (!oldBill || !oldBill.customerId) {
+      return { affected: false, oldAdvance: 0, newAdvance: 0 };
+    }
+
+    const customerId = oldBill.customerId;
+    const before = getCustomerSummary(state, customerId);
+
+    const oldUdhaarImpact = oldBill.mode === 'udhaar' ? Number(oldBill.total) || 0 : 0;
+    const newUdhaarImpact =
+      nextBillOrNull && nextBillOrNull.customerId === customerId && nextBillOrNull.mode === 'udhaar'
+        ? Number(nextBillOrNull.total) || 0
+        : 0;
+
+    const newTotalUdhaarBills = Number((before.totalUdhaarBills - oldUdhaarImpact + newUdhaarImpact).toFixed(2));
+    const newNetBalance = Number((newTotalUdhaarBills - before.totalPaid).toFixed(2));
+    const newBalance = Math.max(0, newNetBalance);
+    const newAdvance = Math.max(0, Number((-newNetBalance).toFixed(2)));
+
+    return {
+      affected: newAdvance > before.advance + 0.001,
+      customerId,
+      customerName: oldBill.customerName,
+      oldBalance: before.balance,
+      oldAdvance: before.advance,
+      newBalance,
+      newAdvance,
+      newNetBalance
+    };
   }
 
   function getTodaySales(state) {
@@ -451,6 +496,8 @@
       const summary = getCustomerSummary(state, bill.customerId);
       if (summary.balance > 0) {
         lines.push(`Abhi kul baaki udhaar: ${formatINR(summary.balance)}`);
+      } else if (summary.advance > 0) {
+        lines.push(`Advance ${formatINR(summary.advance)} jama hai`);
       }
     }
 
@@ -594,6 +641,8 @@
     getCustomerSummary,
     getCustomerMaxPaymentForEdit,
     getTotalUdhaar,
+    getTotalAdvance,
+    previewBillChangeAdvance,
     getTodaySales,
     getTodayBillCount,
     getTodayCashSales,
