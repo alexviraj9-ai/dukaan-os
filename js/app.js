@@ -270,16 +270,25 @@
 
   function confirmDeleteBill(bill, onDeleted) {
     if (!bill) return;
+    const advPreview = D.previewBillChangeAdvance(state, bill.id, null);
     const extra =
       bill.mode === 'udhaar'
-        ? `Delete karte hi ${escapeHTML(bill.customerName)} ka udhaar aur aaj ki bikri apne aap kam ho jayegi.`
+        ? `Delete karte hi ${escapeHTML(bill.customerName)} ka udhaar aur aaj ki bikri apne aap update ho jayegi.`
         : 'Delete karte hi bikri ka total apne aap update ho jayega.';
 
+    const warningHTML = advPreview.affected
+      ? `<div class="advance-warning-box" style="margin-top:8px;">
+          &#9888;&#65039; <strong>Warning:</strong> Yeh bill delete karne ke baad <strong>${escapeHTML(advPreview.customerName)}</strong> ki jama rakam udhaar se zyada ho jayegi. Unka balance <strong>Advance ${D.formatINR(advPreview.newAdvance)}</strong> dikhega.
+        </div>`
+      : '';
+
     openConfirmModal({
-      title: `Bill #${bill.billNo} Delete Karein?`,
+      title: advPreview.affected
+        ? `Warning: Bill #${bill.billNo} Delete Karein?`
+        : `Bill #${bill.billNo} Delete Karein?`,
       message: `Kya aap ${bill.customerName} ka ${D.formatINR(bill.total)} wala bill hatana chahte hain?`,
-      meta: `${escapeHTML(D.formatDateLabel(bill.date))} ${bill.time ? '&bull; ' + escapeHTML(bill.time) : ''} &bull; ${bill.items.length} item<br>${extra}`,
-      confirmLabel: 'Haan, Delete Karo',
+      meta: `${escapeHTML(D.formatDateLabel(bill.date))} ${bill.time ? '&bull; ' + escapeHTML(bill.time) : ''} &bull; ${bill.items.length} item<br>${extra}${warningHTML}`,
+      confirmLabel: advPreview.affected ? 'Samajh Gaya, Delete Karo' : 'Haan, Delete Karo',
       cancelLabel: 'Nahi, Rakho',
       isDanger: true,
       onConfirm: () => {
@@ -288,7 +297,10 @@
         if (billDraft.editingBillId === bill.id) {
           billDraft = { editingBillId: null, customerId: '', mode: 'nakad', items: [] };
         }
-        showToast(`Bill #${bill.billNo} delete ho gaya — hisaab update hua!`);
+        const msg = advPreview.affected
+          ? `Bill #${bill.billNo} delete hua — ${advPreview.customerName}: Advance ${D.formatINR(advPreview.newAdvance)}`
+          : `Bill #${bill.billNo} delete ho gaya — hisaab update hua!`;
+        showToast(msg);
         if (typeof onDeleted === 'function') onDeleted();
         else refreshActiveScreen();
       }
@@ -371,7 +383,9 @@
     const todayCash = D.getTodayCashSales(state);
     const todayJama = D.getTodayJama(state);
     const totalUdhaar = D.getTotalUdhaar(state);
+    const totalAdvance = D.getTotalAdvance(state);
     const dueCustomerCount = state.customers.filter((c) => D.getCustomerSummary(state, c.id).balance > 0).length;
+    const advCustomerCount = state.customers.filter((c) => D.getCustomerSummary(state, c.id).advance > 0).length;
 
     const recentRows = todayBills.length
       ? todayBills
@@ -425,7 +439,7 @@
           <button type="button" id="home-udhaar-card" class="kpi-card is-udhaar" style="text-align:left;cursor:pointer;font-family:inherit;">
             <span class="kpi-label">Kul udhaar</span>
             <span id="home-total-udhaar" class="kpi-value num">${D.formatINR(totalUdhaar)}</span>
-            <span class="kpi-sub">${dueCustomerCount} grahak baaki &rarr;</span>
+            <span class="kpi-sub">${dueCustomerCount} baaki${advCustomerCount > 0 ? ` &bull; ${advCustomerCount} adv` : ''} &rarr;</span>
           </button>
         </div>
 
@@ -445,6 +459,15 @@
             Grahak History
           </button>
         </div>
+
+        ${
+          totalAdvance > 0
+            ? `<div id="home-advance-bar" class="advance-summary-bar">
+                <span>Kul Advance (${advCustomerCount} grahak)</span>
+                <strong class="num">Advance ${D.formatINR(totalAdvance)}</strong>
+              </div>`
+            : ''
+        }
 
         ${
           todayJama > 0
@@ -589,8 +612,10 @@
     const el = document.getElementById('screen-bill');
     const customerOptions = state.customers
       .map((c) => {
-        const bal = D.getCustomerSummary(state, c.id).balance;
-        const label = bal > 0 ? `${c.name} (Baaki ${D.formatINR(bal)})` : c.name;
+        const s = D.getCustomerSummary(state, c.id);
+        let label = c.name;
+        if (s.balance > 0) label = `${c.name} (Baaki ${D.formatINR(s.balance)})`;
+        else if (s.advance > 0) label = `${c.name} (Advance ${D.formatINR(s.advance)})`;
         return `<option value="${escapeHTML(c.id)}" ${billDraft.customerId === c.id ? 'selected' : ''}>${escapeHTML(label)}</option>`;
       })
       .join('');
@@ -721,6 +746,8 @@
           <span id="bill-grand-total" class="total-amount num">${D.formatINR(grandTotal)}</span>
         </div>
 
+        <div id="bill-advance-warning" class="advance-warning-box hidden" role="alert"></div>
+
         <p id="bill-submit-error" class="field-error" role="alert" style="text-align:center;"></p>
 
         <div class="form-stack">
@@ -737,6 +764,28 @@
       </main>
     `;
 
+    function getEditAdvancePreview() {
+      if (!editingBill) return { affected: false };
+      return D.previewBillChangeAdvance(state, editingBill.id, {
+        customerId: billDraft.customerId || null,
+        mode: billDraft.mode,
+        total: getBillDraftTotal()
+      });
+    }
+
+    function refreshAdvanceWarning() {
+      const warnEl = el.querySelector('#bill-advance-warning');
+      if (!warnEl) return;
+      const preview = getEditAdvancePreview();
+      if (preview.affected) {
+        warnEl.innerHTML = `&#9888;&#65039; <strong>Warning:</strong> Is badlav ke baad <strong>${escapeHTML(preview.customerName)}</strong> ki jama rakam udhaar se zyada ho jayegi. Unka balance <strong>Advance ${D.formatINR(preview.newAdvance)}</strong> dikhega.`;
+        warnEl.classList.remove('hidden');
+      } else {
+        warnEl.textContent = '';
+        warnEl.classList.add('hidden');
+      }
+    }
+
     // Helpers for live update without full re-render while typing
     function refreshTotalsOnly() {
       billDraft.items.forEach((item) => {
@@ -747,29 +796,10 @@
       });
       const grandEl = el.querySelector('#bill-grand-total');
       if (grandEl) grandEl.textContent = D.formatINR(getBillDraftTotal());
+      refreshAdvanceWarning();
     }
 
-    function saveCurrentBill(openWhatsAppModal) {
-      const errEl = el.querySelector('#bill-submit-error');
-      errEl.textContent = '';
-
-      if (!billDraft.items.length) {
-        errEl.textContent = 'Pehle kam se kam 1 item jodein.';
-        return;
-      }
-
-      const invalidLine = billDraft.items.find((x) => (Number(x.qty) || 0) <= 0 || (Number(x.rate) || 0) <= 0);
-      if (invalidLine) {
-        errEl.textContent = 'Har item ki matra aur rate 0 se zyada hona chahiye.';
-        return;
-      }
-
-      if (billDraft.mode === 'udhaar' && !billDraft.customerId) {
-        errEl.textContent = 'Udhaar bill ke liye upar se grahak ka naam chunein.';
-        el.querySelector('#bill-customer-select').focus();
-        return;
-      }
-
+    function commitBillSave(openWhatsAppModal, advPreview) {
       const customer = billDraft.customerId
         ? state.customers.find((c) => c.id === billDraft.customerId)
         : null;
@@ -810,7 +840,13 @@
 
       // Reset draft after saving
       billDraft = { editingBillId: null, customerId: '', mode: 'nakad', items: [] };
-      showToast(wasEditing ? `Bill #${savedBill.billNo} update ho gaya!` : `Bill #${savedBill.billNo} save ho gaya!`);
+      const msg =
+        wasEditing && advPreview && advPreview.affected
+          ? `Bill #${savedBill.billNo} update hua — ${advPreview.customerName}: Advance ${D.formatINR(advPreview.newAdvance)}`
+          : wasEditing
+            ? `Bill #${savedBill.billNo} update ho gaya!`
+            : `Bill #${savedBill.billNo} save ho gaya!`;
+      showToast(msg);
 
       if (openWhatsAppModal) {
         renderBill();
@@ -819,6 +855,46 @@
         navigateTo(wasEditing ? 'history' : 'home');
       }
     }
+
+    function saveCurrentBill(openWhatsAppModal) {
+      const errEl = el.querySelector('#bill-submit-error');
+      errEl.textContent = '';
+
+      if (!billDraft.items.length) {
+        errEl.textContent = 'Pehle kam se kam 1 item jodein.';
+        return;
+      }
+
+      const invalidLine = billDraft.items.find((x) => (Number(x.qty) || 0) <= 0 || (Number(x.rate) || 0) <= 0);
+      if (invalidLine) {
+        errEl.textContent = 'Har item ki matra aur rate 0 se zyada hona chahiye.';
+        return;
+      }
+
+      if (billDraft.mode === 'udhaar' && !billDraft.customerId) {
+        errEl.textContent = 'Udhaar bill ke liye upar se grahak ka naam chunein.';
+        el.querySelector('#bill-customer-select').focus();
+        return;
+      }
+
+      const advPreview = getEditAdvancePreview();
+      if (editingBill && advPreview.affected) {
+        openConfirmModal({
+          title: 'Advance Balance Warning',
+          message: `Is badlav ke baad ${advPreview.customerName} ki jama rakam udhaar se zyada ho jayegi.`,
+          meta: `<div class="advance-warning-box">&#9888;&#65039; Unka balance <strong>Advance ${D.formatINR(advPreview.newAdvance)}</strong> dikhega (grahak ki list, history aur WhatsApp message mein).</div>`,
+          confirmLabel: 'Haan, Save Karo',
+          cancelLabel: 'Nahi, Wapas Dekho',
+          isDanger: false,
+          onConfirm: () => commitBillSave(openWhatsAppModal, advPreview)
+        });
+        return;
+      }
+
+      commitBillSave(openWhatsAppModal, advPreview);
+    }
+
+    refreshAdvanceWarning();
 
     // Bind events
     const deleteEditingBtn = el.querySelector('#bill-delete-editing-btn');
@@ -830,6 +906,7 @@
 
     el.querySelector('#bill-customer-select').addEventListener('change', (e) => {
       billDraft.customerId = e.target.value;
+      refreshAdvanceWarning();
     });
 
     el.querySelector('#bill-add-customer-btn').addEventListener('click', () => {
@@ -847,6 +924,7 @@
         });
         const submitErr = el.querySelector('#bill-submit-error');
         if (submitErr) submitErr.textContent = '';
+        refreshAdvanceWarning();
       });
     });
 
@@ -973,17 +1051,26 @@
 
   function confirmDeletePayment(payment) {
     if (!payment) return;
+    const before = D.getCustomerSummary(state, payment.customerId);
+    const afterNet = Number((before.totalUdhaarBills - (before.totalPaid - Number(payment.amount))).toFixed(2));
+    const impactText =
+      afterNet > 0
+        ? `Delete karne par unka baaki udhaar ${D.formatINR(afterNet)} ho jayega.`
+        : afterNet < 0
+          ? `Delete karne par unka Advance ${D.formatINR(Math.abs(afterNet))} reh jayega.`
+          : 'Delete karne par unka hisaab ₹0 (saaf) ho jayega.';
+
     openConfirmModal({
       title: 'Jama Entry Delete Karein?',
       message: `Kya aap ${payment.customerName} ki ${D.formatINR(payment.amount)} wali jama entry delete karna chahte hain?`,
-      meta: `${escapeHTML(D.formatDateLabel(payment.date))}${payment.time ? ' &bull; ' + escapeHTML(payment.time) : ''}${payment.note ? ' &bull; ' + escapeHTML(payment.note) : ''}<br>Delete karne par unka udhaar apne aap ${D.formatINR(payment.amount)} badh jayega.`,
+      meta: `${escapeHTML(D.formatDateLabel(payment.date))}${payment.time ? ' &bull; ' + escapeHTML(payment.time) : ''}${payment.note ? ' &bull; ' + escapeHTML(payment.note) : ''}<br>${impactText}`,
       confirmLabel: 'Haan, Delete Karo',
       cancelLabel: 'Nahi, Rakho',
       isDanger: true,
       onConfirm: () => {
         D.deletePayment(state, payment.id);
         D.saveState(state);
-        showToast('Jama entry delete ho gayi — udhaar update hua!');
+        showToast('Jama entry delete ho gayi — hisaab update hua!');
         refreshActiveScreen();
       }
     });
@@ -993,10 +1080,11 @@
     const dialog = document.getElementById('modal-payment');
     if (!dialog || !customer) return;
     const isEdit = Boolean(existingPayment);
+    const summary = D.getCustomerSummary(state, customer.id);
     const maxAllowed = isEdit
       ? D.getCustomerMaxPaymentForEdit(state, customer.id, existingPayment.id)
-      : D.getCustomerSummary(state, customer.id).balance;
-    const currentBalance = D.getCustomerSummary(state, customer.id).balance;
+      : summary.balance;
+    const hasAdv = summary.advance > 0;
 
     dialog.innerHTML = `
       <div class="dialog-inner">
@@ -1004,13 +1092,18 @@
           <h2 id="modal-payment-title" class="dialog-title">${isEdit ? 'Jama Entry Edit Karein' : 'Paisa Mila Entry'}</h2>
           <button type="button" class="dialog-close" data-close-dialog aria-label="Band karein">&times;</button>
         </div>
-        <div class="card" style="padding:12px 14px;background:var(--udhaar-soft);border-color:var(--udhaar-border);display:flex;align-items:center;justify-content:space-between;">
+        <div class="card" style="padding:12px 14px;background:${hasAdv ? 'var(--primary-soft)' : 'var(--udhaar-soft)'};border-color:${hasAdv ? '#BFDBFE' : 'var(--udhaar-border)'};display:flex;align-items:center;justify-content:space-between;">
           <div>
             <div style="font-size:15px;font-weight:800;color:var(--text);">${escapeHTML(customer.name)}</div>
-            <div style="font-size:12.5px;color:var(--text-muted);">${isEdit ? 'Max jama rakam' : 'Abhi baaki rakam'}</div>
+            <div style="font-size:12.5px;color:var(--text-muted);">${hasAdv ? 'Abhi jama Advance' : isEdit ? 'Max jama rakam' : 'Abhi baaki rakam'}</div>
           </div>
-          <strong class="num" style="font-size:22px;color:var(--udhaar);">${D.formatINR(isEdit ? maxAllowed : currentBalance)}</strong>
+          <strong class="num" style="font-size:20px;color:${hasAdv ? 'var(--primary-dark)' : 'var(--udhaar)'};">${hasAdv ? `Advance ${D.formatINR(summary.advance)}` : D.formatINR(isEdit ? maxAllowed : summary.balance)}</strong>
         </div>
+        ${
+          isEdit && hasAdv
+            ? `<div class="advance-warning-box">Is grahak ka <strong>Advance ${D.formatINR(summary.advance)}</strong> jama hai. Niche rakam kam karke save kar sakte hain ya is entry ko delete kar sakte hain.</div>`
+            : ''
+        }
         <form id="payment-entry-form" class="form-stack" novalidate>
           <div class="field">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
@@ -1105,15 +1198,23 @@
   function renderUdhaar() {
     const el = document.getElementById('screen-udhaar');
     const totalUdhaar = D.getTotalUdhaar(state);
+    const totalAdvance = D.getTotalAdvance(state);
     const enriched = state.customers
       .map((c) => ({ ...c, summary: D.getCustomerSummary(state, c.id) }))
-      .sort((a, b) => b.summary.balance - a.summary.balance);
+      .sort((a, b) => {
+        // Show pending udhaar first (highest first), then advances (highest first), then settled
+        if (b.summary.balance !== a.summary.balance) return b.summary.balance - a.summary.balance;
+        return b.summary.advance - a.summary.advance;
+      });
 
     const dueCount = enriched.filter((c) => c.summary.balance > 0).length;
+    const advCount = enriched.filter((c) => c.summary.advance > 0).length;
+    const activeCount = enriched.filter((c) => c.summary.balance > 0 || c.summary.advance > 0).length;
 
     const query = udhaarSearch.trim().toLowerCase();
     const visible = enriched.filter((c) => {
-      const matchesFilter = udhaarFilter === 'all' ? true : c.summary.balance > 0;
+      const matchesFilter =
+        udhaarFilter === 'all' ? true : c.summary.balance > 0 || c.summary.advance > 0;
       const matchesQuery = !query || c.name.toLowerCase().includes(query) || (c.phone || '').includes(query);
       return matchesFilter && matchesQuery;
     });
@@ -1122,6 +1223,15 @@
       ? visible
           .map((c) => {
             const hasDue = c.summary.balance > 0;
+            const hasAdv = c.summary.advance > 0;
+            const amountText = hasDue
+              ? D.formatINR(c.summary.balance)
+              : hasAdv
+                ? `Advance ${D.formatINR(c.summary.advance)}`
+                : '₹0';
+            const amountCls = hasDue ? 'amount-udhaar' : hasAdv ? 'amount-advance' : 'amount-paid';
+            const badgeCls = hasDue ? 'badge-udhaar' : hasAdv ? 'badge-advance' : 'badge-nakad';
+            const badgeText = hasDue ? 'Baaki hai' : hasAdv ? 'Advance jama' : 'Hisaab saaf';
             return `
             <div class="udhaar-card" data-cust-card="${escapeHTML(c.id)}">
               <div class="udhaar-card-top">
@@ -1130,9 +1240,9 @@
                   <p class="row-meta">${c.phone ? escapeHTML(c.phone) : 'Mobile number nahi hai'}</p>
                 </div>
                 <div class="row-right">
-                  <div class="amount-lg num ${hasDue ? 'amount-udhaar' : 'amount-paid'}">${hasDue ? D.formatINR(c.summary.balance) : '₹0'}</div>
+                  <div class="amount-lg num ${amountCls}">${amountText}</div>
                   <div class="row-meta" style="justify-content:flex-end;">
-                    <span class="badge ${hasDue ? 'badge-udhaar' : 'badge-nakad'}">${hasDue ? 'Baaki hai' : 'Hisaab saaf'}</span>
+                    <span class="badge ${badgeCls}">${badgeText}</span>
                   </div>
                 </div>
               </div>
@@ -1149,14 +1259,14 @@
           .join('')
       : `<div class="empty-state">${
           udhaarFilter === 'due' && !query
-            ? 'Badhiya! Abhi kisi bhi grahak par koi udhaar baaki nahi hai.'
+            ? 'Badhiya! Abhi kisi bhi grahak par koi udhaar ya advance nahi hai.'
             : 'Koi grahak nahi mila.'
         }</div>`;
 
     el.innerHTML = `
       <header class="topbar">
         <div class="topbar-title-wrap">
-          <p class="topbar-kicker">${dueCount} grahak baaki</p>
+          <p class="topbar-kicker">${dueCount} grahak baaki${advCount > 0 ? ` &bull; ${advCount} advance` : ''}</p>
           <h1 class="topbar-title">Udhaar Khata</h1>
         </div>
         <button id="udhaar-add-cust-btn" type="button" class="icon-btn">+ Grahak</button>
@@ -1170,13 +1280,22 @@
           <span style="font-size:28px;" aria-hidden="true">📒</span>
         </div>
 
+        ${
+          totalAdvance > 0
+            ? `<div id="udhaar-advance-banner" class="advance-summary-bar">
+                <span>Kul Advance (${advCount} grahak)</span>
+                <strong class="num">Advance ${D.formatINR(totalAdvance)}</strong>
+              </div>`
+            : ''
+        }
+
         <div class="field">
           <label class="sr-only" for="udhaar-search-input">Grahak khojein</label>
           <input id="udhaar-search-input" type="search" class="field-input" placeholder="Grahak ka naam ya mobile khojein..." value="${escapeHTML(udhaarSearch)}">
         </div>
 
         <div class="segmented" role="group" aria-label="Udhaar filter">
-          <button type="button" class="seg-btn ${udhaarFilter === 'due' ? 'is-active' : ''}" data-udhaar-filter="due">Sirf Baaki (${dueCount})</button>
+          <button type="button" class="seg-btn ${udhaarFilter === 'due' ? 'is-active' : ''}" data-udhaar-filter="due">${advCount > 0 ? `Baaki / Adv (${activeCount})` : `Sirf Baaki (${dueCount})`}</button>
           <button type="button" class="seg-btn ${udhaarFilter === 'all' ? 'is-active' : ''}" data-udhaar-filter="all">Sab Grahak (${enriched.length})</button>
         </div>
 
@@ -1236,22 +1355,34 @@
     }
 
     const customerOptions = state.customers
-      .map((c) => `<option value="${escapeHTML(c.id)}" ${selectedHistoryCustomerId === c.id ? 'selected' : ''}>${escapeHTML(c.name)}</option>`)
+      .map((c) => {
+        const s = D.getCustomerSummary(state, c.id);
+        let label = c.name;
+        if (s.balance > 0) label = `${c.name} (Baaki ${D.formatINR(s.balance)})`;
+        else if (s.advance > 0) label = `${c.name} (Advance ${D.formatINR(s.advance)})`;
+        return `<option value="${escapeHTML(c.id)}" ${selectedHistoryCustomerId === c.id ? 'selected' : ''}>${escapeHTML(label)}</option>`;
+      })
       .join('');
 
     let totalBought = 0;
     let totalPaid = 0;
     let totalDue = 0;
+    let totalAdvance = 0;
+    let advCount = 0;
 
     if (selectedCust) {
       const s = D.getCustomerSummary(state, selectedCust.id);
       totalBought = s.totalBought;
       totalPaid = s.totalPaid;
       totalDue = s.balance;
+      totalAdvance = s.advance;
+      advCount = s.advance > 0 ? 1 : 0;
     } else {
       totalBought = state.bills.reduce((sum, b) => sum + (Number(b.total) || 0), 0);
       totalPaid = state.payments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
       totalDue = D.getTotalUdhaar(state);
+      totalAdvance = D.getTotalAdvance(state);
+      advCount = state.customers.filter((c) => D.getCustomerSummary(state, c.id).advance > 0).length;
     }
 
     const bills = selectedCust
@@ -1365,11 +1496,35 @@
               <div class="stat-tile-label">Udhaar Jama</div>
               <div class="stat-tile-val num" style="color:var(--paid);">${D.formatINR(totalPaid)}</div>
             </div>
-            <div class="stat-tile ${totalDue > 0 ? 'is-due' : ''}">
-              <div class="stat-tile-label">Abhi Baaki</div>
-              <div class="stat-tile-val num">${D.formatINR(totalDue)}</div>
-            </div>
+            ${
+              selectedCust && totalAdvance > 0
+                ? `<div class="stat-tile is-advance">
+                    <div class="stat-tile-label">Advance</div>
+                    <div id="history-balance-tile" class="stat-tile-val num" style="font-size:14.5px;">Advance ${D.formatINR(totalAdvance)}</div>
+                  </div>`
+                : `<div class="stat-tile ${totalDue > 0 ? 'is-due' : ''}">
+                    <div class="stat-tile-label">Abhi Baaki</div>
+                    <div id="history-balance-tile" class="stat-tile-val num">${D.formatINR(totalDue)}</div>
+                  </div>`
+            }
           </div>
+
+          ${
+            !selectedCust && totalAdvance > 0
+              ? `<div id="history-advance-bar" class="advance-summary-bar">
+                  <span>Kul Advance (${advCount} grahak)</span>
+                  <strong class="num">Advance ${D.formatINR(totalAdvance)}</strong>
+                </div>`
+              : ''
+          }
+
+          ${
+            selectedCust && totalAdvance > 0
+              ? `<div class="advance-summary-bar" style="font-weight:600;font-size:12.5px;">
+                  <span>&#8505;&#65039; <strong>Advance ${D.formatINR(totalAdvance)}</strong> jama hai — agle udhaar bill mein apne aap adjust ho jayega.</span>
+                </div>`
+              : ''
+          }
 
           ${
             selectedCust && totalDue > 0
