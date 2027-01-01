@@ -67,11 +67,14 @@
     const shopInput = document.getElementById('login-shop-name');
     const phoneInput = document.getElementById('login-owner-phone');
     const errEl = document.getElementById('login-error');
-    if (shopInput && !shopInput.value) {
-      shopInput.value = state.session.shopName || 'Sharma Kirana Store';
+    const hasCustomShop =
+      state.dataMode === 'real' || (state.userHasSavedData && !D.isDemoShopName(state.session.shopName));
+
+    if (shopInput) {
+      shopInput.value = hasCustomShop ? state.session.shopName || '' : '';
     }
-    if (phoneInput && !phoneInput.value) {
-      phoneInput.value = state.session.phone || '9876543210';
+    if (phoneInput) {
+      phoneInput.value = hasCustomShop ? state.session.phone || '' : '';
     }
     if (errEl) errEl.textContent = '';
   }
@@ -86,7 +89,7 @@
     const rawPhone = D.cleanPhone(phoneInput.value);
 
     if (shopName.length < 2) {
-      errEl.textContent = 'Kripya dukaan ka naam likhein.';
+      errEl.textContent = 'Kripya apni dukaan ka naam likhein.';
       shopInput.focus();
       return;
     }
@@ -102,7 +105,7 @@
       ...state.session,
       loggedIn: true,
       shopName,
-      phone: rawPhone || state.session.phone || '9876543210'
+      phone: rawPhone || (state.dataMode === 'real' ? state.session.phone : '')
     };
     D.saveState(state);
     showToast(`${shopName} mein swagat hai!`);
@@ -156,19 +159,19 @@
     const phoneInput = document.getElementById('login-owner-phone');
     return {
       shopName: shopInput ? shopInput.value.trim() : '',
+      phoneRaw: phoneInput ? phoneInput.value.trim() : '',
       phone: phoneInput ? D.cleanPhone(phoneInput.value) : ''
     };
   }
 
   function handleDemoQuickLogin() {
-    const { shopName, phone } = getLoginFormValues();
     const switchToDemo = () => {
       state = D.resetState(false);
       state.session = {
         ...state.session,
         loggedIn: true,
-        shopName: state.session.shopName || 'Sharma Kirana Store',
-        phone: state.session.phone || '9876543210'
+        shopName: D.DEMO_SHOP_NAME,
+        phone: '9876543210'
       };
       D.saveState(state);
       billDraft = { editingBillId: null, customerId: '', mode: 'nakad', items: [] };
@@ -178,8 +181,8 @@
       navigateTo('home');
     };
 
-    // Never overwrite real shop data silently
-    if (state.dataMode === 'real' && D.hasUserData(state)) {
+    // Never overwrite real user-saved shop data silently
+    if (state.dataMode === 'real' && D.hasUserSavedData(state)) {
       openConfirmModal({
         title: 'Demo Data Load Karein?',
         message: 'Aapki asli dukaan ka data pehle se save hai. Demo data load karne se woh badal jayega.',
@@ -197,8 +200,8 @@
       state.session = {
         ...state.session,
         loggedIn: true,
-        shopName: shopName || state.session.shopName || 'Sharma Kirana Store',
-        phone: phone || state.session.phone || '9876543210'
+        shopName: state.session.shopName || D.DEMO_SHOP_NAME,
+        phone: state.session.phone || '9876543210'
       };
       D.saveState(state);
       showToast('Demo dukaan khul gayi!');
@@ -209,28 +212,121 @@
     switchToDemo();
   }
 
+  function openEmptyShopModal({ onDone } = {}) {
+    const dialog = document.getElementById('modal-confirm');
+    if (!dialog) return;
+    const hasSaved = D.hasUserSavedData(state);
+    const defaultName = D.isDemoShopName(state.session.shopName) ? '' : state.session.shopName;
+    const defaultPhone = D.isDemoShopName(state.session.shopName) ? '' : state.session.phone || '';
+
+    dialog.innerHTML = `
+      <div class="dialog-inner">
+        <div class="dialog-head">
+          <h2 id="modal-confirm-title" class="dialog-title">Meri Khali Dukaan Shuru Karein</h2>
+          <button type="button" class="dialog-close" data-close-dialog aria-label="Band karein">&times;</button>
+        </div>
+        ${
+          hasSaved
+            ? `<div class="advance-warning-box">&#9888;&#65039; Aapka save kiya hua data (<strong>${state.customers.length} grahak</strong>, <strong>${state.bills.length} bills</strong>, <strong>${state.payments.length} jama</strong>) hat jayega aur Bill #1 se naya hisaab shuru hoga. Zaroorat ho to pehle Backup Download kar lein.</div>`
+            : `<p class="confirm-message">Bilkul saaf hisaab (0 bills, 0 grahak) Bill #1 se shuru hoga. Apni dukaan ka naam likhein:</p>`
+        }
+        <form id="empty-shop-form" class="form-stack" novalidate>
+          <div class="field">
+            <label class="field-label" for="empty-shop-name">Dukaan ka naam</label>
+            <input id="empty-shop-name" type="text" class="field-input" placeholder="Jaise: Patel Kirana Store" maxlength="40" value="${escapeHTML(defaultName)}" required>
+          </div>
+          <div class="field">
+            <label class="field-label" for="empty-shop-phone">Mobile number (optional)</label>
+            <input id="empty-shop-phone" type="tel" inputmode="numeric" class="field-input num" placeholder="10 digit number" maxlength="10" value="${escapeHTML(defaultPhone)}">
+          </div>
+          <p id="empty-shop-error" class="field-error" role="alert"></p>
+          <div class="quick-actions">
+            <button type="button" class="btn btn-soft" data-close-dialog>Cancel</button>
+            <button type="submit" class="btn ${hasSaved ? 'btn-danger' : 'btn-primary'}">${hasSaved ? 'Haan, Khali Shuru' : 'Dukaan Shuru Karo'}</button>
+          </div>
+        </form>
+      </div>
+    `;
+
+    dialog.querySelectorAll('[data-close-dialog]').forEach((btn) => {
+      btn.addEventListener('click', () => dialog.close());
+    });
+
+    dialog.querySelector('#empty-shop-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const nameInput = dialog.querySelector('#empty-shop-name');
+      const phoneInput = dialog.querySelector('#empty-shop-phone');
+      const errEl = dialog.querySelector('#empty-shop-error');
+      const shopName = nameInput.value.trim();
+      const phoneRaw = phoneInput.value.trim();
+      const phone = D.cleanPhone(phoneRaw);
+
+      if (shopName.length < 2) {
+        errEl.textContent = 'Kripya apni dukaan ka naam likhein.';
+        nameInput.focus();
+        return;
+      }
+      if (phoneRaw && phone.length !== 10) {
+        errEl.textContent = 'Mobile number 10 digit ka hona chahiye (ya khali chhod dein).';
+        phoneInput.focus();
+        return;
+      }
+
+      state = D.startEmptyShop({ loggedIn: true, shopName, phone }, false);
+      billDraft = { editingBillId: null, customerId: '', mode: 'nakad', items: [] };
+      selectedHistoryCustomerId = 'all';
+      historyFilter = 'all';
+      dialog.close();
+      showToast(`${shopName} tayyar hai! Bill #1 se shuru karein.`);
+      if (typeof onDone === 'function') onDone();
+      else navigateTo('home');
+    });
+
+    if (!dialog.open) dialog.showModal();
+  }
+
   function handleStartEmptyShop() {
-    const { shopName, phone } = getLoginFormValues();
+    const { shopName, phoneRaw, phone } = getLoginFormValues();
+    const errEl = document.getElementById('login-error');
+    const shopInput = document.getElementById('login-shop-name');
+    const phoneInput = document.getElementById('login-owner-phone');
+
+    // Always ask user for their own shop name instead of falling back to "Sharma Kirana Store"
+    if (shopName.length < 2) {
+      if (errEl) errEl.textContent = 'Kripya apni dukaan ka naam likhein.';
+      if (shopInput) shopInput.focus();
+      return;
+    }
+
+    if (phoneRaw && phone.length !== 10) {
+      if (errEl) errEl.textContent = 'Mobile number 10 digit ka hona chahiye (ya khali chhod dein).';
+      if (phoneInput) phoneInput.focus();
+      return;
+    }
+
+    if (errEl) errEl.textContent = '';
+
     const doStartEmpty = () => {
       state = D.startEmptyShop(
         {
           loggedIn: true,
-          shopName: shopName || 'Meri Kirana Dukaan',
+          shopName,
           phone: phone || ''
         },
-        true
+        false
       );
       billDraft = { editingBillId: null, customerId: '', mode: 'nakad', items: [] };
       selectedHistoryCustomerId = 'all';
       historyFilter = 'all';
-      showToast('Aapki khali dukaan tayyar hai! Bill #1 se shuru karein.');
+      showToast(`${shopName} tayyar hai! Bill #1 se shuru karein.`);
       navigateTo('home');
     };
 
-    if (D.hasUserData(state)) {
+    // Show data-loss warning ONLY when user has actually saved data themselves
+    if (D.hasUserSavedData(state)) {
       openConfirmModal({
         title: 'Khali Dukaan Shuru Karein?',
-        message: 'Isse abhi ke saare bills, grahak aur jama entries hat jayengi aur bilkul naya khali hisaab shuru hoga.',
+        message: 'Isse aapke save kiye hue bills, grahak aur jama entries hat jayengi aur bilkul naya khali hisaab shuru hoga.',
         meta: `Abhi save hai: <strong>${state.customers.length} grahak</strong>, <strong>${state.bills.length} bills</strong>, <strong>${state.payments.length} jama</strong>. (${state.dataMode === 'real' ? 'Meri Dukaan' : 'Demo Data'})`,
         confirmLabel: 'Haan, Khali Shuru',
         cancelLabel: 'Nahi, Rakho',
@@ -293,6 +389,7 @@
       isDanger: true,
       onConfirm: () => {
         D.deleteBill(state, bill.id);
+        state.userHasSavedData = true;
         D.saveState(state);
         if (billDraft.editingBillId === bill.id) {
           billDraft = { editingBillId: null, customerId: '', mode: 'nakad', items: [] };
@@ -598,6 +695,7 @@
         createdAt: D.dateISO(0)
       };
       state.customers.push(newCust);
+      state.userHasSavedData = true;
       D.saveState(state);
       dialog.close();
       showToast(`${name} add ho gaye!`);
@@ -836,6 +934,7 @@
         state.nextBillNumber += 1;
       }
 
+      state.userHasSavedData = true;
       D.saveState(state);
 
       // Reset draft after saving
@@ -1069,6 +1168,7 @@
       isDanger: true,
       onConfirm: () => {
         D.deletePayment(state, payment.id);
+        state.userHasSavedData = true;
         D.saveState(state);
         showToast('Jama entry delete ho gayi — hisaab update hua!');
         refreshActiveScreen();
@@ -1169,6 +1269,7 @@
           amount,
           note: noteInput.value.trim() || 'Nakad jama'
         });
+        state.userHasSavedData = true;
         D.saveState(state);
         dialog.close();
         showToast(`${customer.name} ki jama entry update ho gayi!`);
@@ -1183,6 +1284,7 @@
           note: noteInput.value.trim() || 'Nakad jama'
         };
         state.payments.push(entry);
+        state.userHasSavedData = true;
         D.saveState(state);
         dialog.close();
         showToast(`${customer.name} se ${D.formatINR(entry.amount)} jama hua!`);
@@ -1633,41 +1735,33 @@
     });
 
     el.querySelector('#btn-switch-demo').addEventListener('click', () => {
+      const doSwitchDemo = () => {
+        state = D.resetState(true);
+        billDraft = { editingBillId: null, customerId: '', mode: 'nakad', items: [] };
+        selectedHistoryCustomerId = 'all';
+        historyFilter = 'all';
+        showToast('Demo sample data load ho gaya!');
+        renderHistory();
+      };
+
+      if (!D.hasUserSavedData(state)) {
+        doSwitchDemo();
+        return;
+      }
+
       openConfirmModal({
         title: 'Demo Data Load Karein?',
-        message: 'Isse abhi ka data hat kar shuruwala nakli sample data aa jayega.',
+        message: 'Isse aapka save kiya hua data hat kar shuruwala nakli sample data aa jayega.',
         meta: `Abhi save hai: <strong>${state.customers.length} grahak</strong>, <strong>${state.bills.length} bills</strong>, <strong>${state.payments.length} jama</strong>. Zaroorat ho to pehle Backup Download kar lein.`,
         confirmLabel: 'Haan, Demo Data Lao',
         cancelLabel: 'Nahi, Rakho',
         isDanger: true,
-        onConfirm: () => {
-          state = D.resetState(true);
-          billDraft = { editingBillId: null, customerId: '', mode: 'nakad', items: [] };
-          selectedHistoryCustomerId = 'all';
-          historyFilter = 'all';
-          showToast('Demo sample data load ho gaya!');
-          renderHistory();
-        }
+        onConfirm: doSwitchDemo
       });
     });
 
     el.querySelector('#btn-switch-empty').addEventListener('click', () => {
-      openConfirmModal({
-        title: 'Meri Khali Dukaan Shuru Karein?',
-        message: 'Isse saare bills, grahak aur jama entries saaf ho jayengi aur Bill #1 se bilkul naya hisaab shuru hoga.',
-        meta: `Abhi save hai: <strong>${state.customers.length} grahak</strong>, <strong>${state.bills.length} bills</strong>, <strong>${state.payments.length} jama</strong>. Zaroorat ho to pehle Backup Download kar lein.`,
-        confirmLabel: 'Haan, Khali Shuru',
-        cancelLabel: 'Nahi, Rakho',
-        isDanger: true,
-        onConfirm: () => {
-          state = D.startEmptyShop({ loggedIn: true }, true);
-          billDraft = { editingBillId: null, customerId: '', mode: 'nakad', items: [] };
-          selectedHistoryCustomerId = 'all';
-          historyFilter = 'all';
-          showToast('Meri khali dukaan tayyar hai!');
-          renderHistory();
-        }
-      });
+      openEmptyShopModal({ onDone: () => renderHistory() });
     });
   }
 
@@ -1721,6 +1815,7 @@
         isDanger: false,
         onConfirm: () => {
           incoming.session.loggedIn = true;
+          incoming.userHasSavedData = D.hasUserData(incoming);
           state = incoming;
           D.saveState(state);
           billDraft = { editingBillId: null, customerId: '', mode: 'nakad', items: [] };
