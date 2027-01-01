@@ -36,12 +36,15 @@
     return DEFAULT_ITEMS.map((item) => ({ ...item }));
   }
 
+  const DEMO_SHOP_NAME = 'Sharma Kirana Store';
+
   function createEmptyState(sessionOverrides = {}) {
     return {
       dataMode: 'real',
+      userHasSavedData: false,
       session: {
         loggedIn: false,
-        shopName: sessionOverrides.shopName || 'Meri Kirana Dukaan',
+        shopName: String(sessionOverrides.shopName || '').trim(),
         ownerName: sessionOverrides.ownerName || '',
         phone: sessionOverrides.phone || ''
       },
@@ -62,9 +65,10 @@
 
     return {
       dataMode: 'demo',
+      userHasSavedData: false,
       session: {
         loggedIn: false,
-        shopName: 'Sharma Kirana Store',
+        shopName: DEMO_SHOP_NAME,
         ownerName: 'Rajesh Sharma',
         phone: '9876543210'
       },
@@ -276,11 +280,28 @@
 
     const items = Array.isArray(raw.items) && raw.items.length > 0 ? raw.items : cloneDefaultItems();
 
+    const dataMode = raw.dataMode === 'real' ? 'real' : 'demo';
+    let userHasSavedData = false;
+    if (typeof raw.userHasSavedData === 'boolean') {
+      userHasSavedData = raw.userHasSavedData;
+    } else if (dataMode === 'real') {
+      userHasSavedData = bills.length > 0 || customers.length > 0 || payments.length > 0;
+    } else {
+      // Legacy demo-mode state: detect if user actually edited/added any record
+      const modifiedRecord =
+        bills.some((b) => Boolean(b.editedAt) || String(b.id).startsWith('b_') || String(b.id).startsWith('b_legacy_')) ||
+        payments.some((p) => Boolean(p.editedAt) || String(p.id).startsWith('p_')) ||
+        customers.some((c) => String(c.id).startsWith('c_'));
+      const changedCounts = bills.length !== 7 || customers.length !== 5 || payments.length !== 2;
+      userHasSavedData = modifiedRecord || changedCounts;
+    }
+
     return {
-      dataMode: raw.dataMode === 'real' ? 'real' : 'demo',
+      dataMode,
+      userHasSavedData,
       session: {
         loggedIn: Boolean(session.loggedIn),
-        shopName: String(session.shopName || 'Sharma Kirana Store'),
+        shopName: String(session.shopName || (dataMode === 'demo' ? DEMO_SHOP_NAME : '')).trim(),
         ownerName: String(session.ownerName || ''),
         phone: cleanPhone(session.phone || '')
       },
@@ -295,6 +316,15 @@
   function hasUserData(state) {
     if (!state) return false;
     return state.bills.length > 0 || state.customers.length > 0 || state.payments.length > 0;
+  }
+
+  function hasUserSavedData(state) {
+    return Boolean(state && state.userHasSavedData && hasUserData(state));
+  }
+
+  function isDemoShopName(name) {
+    const clean = String(name || '').trim().toLowerCase();
+    return !clean || clean === DEMO_SHOP_NAME.toLowerCase();
   }
 
   function loadState() {
@@ -340,8 +370,10 @@
   function startEmptyShop(sessionOverrides = {}, keepLogin = true) {
     const current = loadState();
     const baseSession = keepLogin && current.session ? current.session : {};
+    const overrideName = String(sessionOverrides.shopName || '').trim();
+    const baseName = isDemoShopName(baseSession.shopName) ? '' : String(baseSession.shopName || '').trim();
     const empty = createEmptyState({
-      shopName: sessionOverrides.shopName || baseSession.shopName || 'Meri Kirana Dukaan',
+      shopName: overrideName || baseName,
       ownerName: sessionOverrides.ownerName !== undefined ? sessionOverrides.ownerName : baseSession.ownerName || '',
       phone: sessionOverrides.phone !== undefined ? sessionOverrides.phone : baseSession.phone || ''
     });
@@ -627,6 +659,7 @@
   }
 
   window.DukaanData = {
+    DEMO_SHOP_NAME,
     dateISO,
     nowTimeLabel,
     loadState,
@@ -634,6 +667,8 @@
     resetState,
     startEmptyShop,
     hasUserData,
+    hasUserSavedData,
+    isDemoShopName,
     normalizeState,
     formatINR,
     formatDateLabel,
